@@ -1,5 +1,15 @@
-data/
-checkpoints/
-*.pt
-*.ckpt
+# Local environments
+venv/
+.venv/
 __pycache__/
+*.py[cod]
+
+# Large data & model artifacts (root-level only)
+/data/
+/checkpoints/
+/logs/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.bin
