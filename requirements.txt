@@ -1,0 +1,7 @@
+pyyaml>=6.0
+numpy>=1.26
+scikit-learn>=1.4
+nltk>=3.8
+transformers>=4.44
+datasets>=2.20
+tqdm>=4.66

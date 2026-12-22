@@ -1,0 +1,30 @@
+project:
+  name: TLA
+  version: "2.0"
+  seed: 42
+
+paths:
+  drive_root: "/content/drive/MyDrive/TLA_Research"
+  datasets_dir: "/content/drive/MyDrive/TLA_Research/datasets"
+  checkpoints_dir: "/content/drive/MyDrive/TLA_Research/checkpoints"
+  logs_dir: "/content/drive/MyDrive/TLA_Research/logs"
+
+data:
+  min_group_size: 3
+  max_group_size: 8
+  splits:
+    train: 0.80
+    val: 0.10
+    test: 0.10
+
+training:
+  framework: pytorch
+  mixed_precision: fp16   # T4 uses Turing (FP16 + GradScaler, not BF16)
+  optimizer: adamw
+  learning_rate: 1.0e-4
+  weight_decay: 0.01
+  batch_size: 32
+  grad_accum_steps: 2
+  max_grad_norm: 1.0
+  epochs: 15
+  checkpoint_every_steps: 250
