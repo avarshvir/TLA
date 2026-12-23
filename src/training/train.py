@@ -17,6 +17,8 @@ from src.data.dataset import OddOneOutCollator, OddOneOutDataset
 from src.evaluation.metrics import evaluate_model
 from src.models.baseline import TransformerBaseline
 
+from src.models.arem import AREMModel
+
 
 def set_seed(seed: int) -> None:
     random.seed(seed)
@@ -27,7 +29,7 @@ def set_seed(seed: int) -> None:
 
 
 def build_optimizer(
-    model: TransformerBaseline,
+    model: torch.nn.Module,
     backbone_lr: float,
     head_lr: float,
     weight_decay: float,
@@ -48,8 +50,9 @@ def build_optimizer(
 
 def format_metrics(prefix: str, m: Dict[str, float]) -> str:
     return (
-        f"{prefix} | loss={m['loss']:.4f} | top1={m['top1_acc']:.2%} | "
-        f"macro_f1={m['macro_f1']:.4f} | mcc={m['mcc']:.4f} | ece={m['ece']:.4f}"
+        f"{prefix} | loss={m['loss']:.4f} | top1={m['top1_acc']:.2%} "
+        f"(wn={m['wn_acc']:.1%}, num={m['num_acc']:.1%}) | "
+        f"f1={m['macro_f1']:.4f} | mcc={m['mcc']:.4f} | ece={m['ece']:.4f}"
     )
 
 
@@ -59,6 +62,13 @@ def main() -> None:
     parser.add_argument("--save-dir", type=str, required=True)
     parser.add_argument("--backbone", type=str, default="sentence-transformers/all-MiniLM-L6-v2")
     parser.add_argument("--freeze-backbone", action="store_true")
+    parser.add_argument(
+        "--model",
+        type=str,
+        choices=["baseline", "arem"],
+        default="baseline"
+    )
+    parser.add_argument("--label-smoothing", type=float, default=0.0)
     parser.add_argument("--epochs", type=int, default=8)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--grad-accum", type=int, default=2)
@@ -95,10 +105,16 @@ def main() -> None:
         test_unseen_ds, batch_size=args.batch_size, shuffle=False, collate_fn=collator, num_workers=2, pin_memory=use_amp
     )
 
-    model = TransformerBaseline(
-        backbone_name=args.backbone,
-        freeze_backbone=args.freeze_backbone,
-    ).to(device)
+    if args.model == "arem":
+        model = AREMModel(
+            backbone_name=args.backbone,
+            freeze_backbone=args.freeze_backbone,
+        ).to(device)
+    else:
+        model = TransformerBaseline(
+            backbone_name=args.backbone,
+            freeze_backbone=args.freeze_backbone,
+        ).to(device)
 
     trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
     total_params = sum(p.numel() for p in model.parameters())
@@ -152,7 +168,11 @@ def main() -> None:
 
             with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
                 logits = model(input_ids, attention_mask, item_mask)
-                loss = F.cross_entropy(logits, labels)
+                loss = F.cross_entropy(
+                    logits,
+                    labels,
+                    label_smoothing=args.label_smoothing
+                )
                 scaled_loss = loss / args.grad_accum
 
             scaler.scale(scaled_loss).backward()
@@ -190,7 +210,7 @@ def main() -> None:
             global_step=global_step,
             best_val_metric=best_val_acc,
             config=vars(args),
-            model_version="candidate_a_v1",
+            model_version=f"{args.model}_v1",
             is_best=is_best,
         )
 

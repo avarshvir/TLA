@@ -45,6 +45,10 @@ def evaluate_model(
 
     all_correct: List[float] = []
     all_conf: List[float] = []
+
+    wn_correct: List[float] = []
+    num_correct: List[float] = []
+
     y_true_items: List[int] = []
     y_pred_items: List[int] = []
 
@@ -72,6 +76,14 @@ def evaluate_model(
         all_correct.extend((preds == labels).float().cpu().tolist())
         all_conf.extend(confs.cpu().tolist())
 
+        batch_corr = (preds == labels).float().cpu().tolist()
+
+        for sid, c in zip(batch["ids"], batch_corr):
+            if "_wn_" in sid:
+                wn_correct.append(c)
+            elif "_num_" in sid:
+                num_correct.append(c)
+
         # Order-invariant item-level outlier metrics (handles variable group sizes)
         mask_cpu = item_mask.cpu()
         labels_cpu = labels.cpu()
@@ -90,6 +102,8 @@ def evaluate_model(
     return {
         "loss": total_loss / max(total_samples, 1),
         "top1_acc": float(corr_arr.mean()) if len(corr_arr) else 0.0,
+        "wn_acc": float(np.mean(wn_correct)) if wn_correct else 0.0,
+        "num_acc": float(np.mean(num_correct)) if num_correct else 0.0,
         "macro_f1": float(f1_score(y_true_items, y_pred_items, average="macro", zero_division=0)),
         "precision": float(precision_score(y_true_items, y_pred_items, zero_division=0)),
         "recall": float(recall_score(y_true_items, y_pred_items, zero_division=0)),
