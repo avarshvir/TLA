@@ -19,6 +19,8 @@ from src.models.baseline import TransformerBaseline
 
 from src.models.arem import AREMModel
 
+from src.models.hybrid_tla import HybridTLAModel
+
 
 def set_seed(seed: int) -> None:
     random.seed(seed)
@@ -65,7 +67,7 @@ def main() -> None:
     parser.add_argument(
         "--model",
         type=str,
-        choices=["baseline", "arem"],
+        choices=["baseline", "arem", "tla_cfc", "tla_gru"],
         default="baseline"
     )
     parser.add_argument("--label-smoothing", type=float, default=0.0)
@@ -110,6 +112,21 @@ def main() -> None:
             backbone_name=args.backbone,
             freeze_backbone=args.freeze_backbone,
         ).to(device)
+
+    elif args.model == "tla_cfc":
+        model = HybridTLAModel(
+            backbone_name=args.backbone,
+            cell_type="cfc",
+            freeze_backbone=args.freeze_backbone,
+        ).to(device)
+
+    elif args.model == "tla_gru":
+        model = HybridTLAModel(
+            backbone_name=args.backbone,
+            cell_type="gru",
+            freeze_backbone=args.freeze_backbone,
+        ).to(device)
+
     else:
         model = TransformerBaseline(
             backbone_name=args.backbone,
