@@ -22,6 +22,36 @@ from src.models.arem import AREMModel
 from src.models.hybrid_tla import HybridTLAModel
 
 
+def masked_cross_entropy(
+    logits: torch.Tensor,
+    labels: torch.Tensor,
+    item_mask: torch.Tensor,
+    label_smoothing: float = 0.0,
+) -> torch.Tensor:
+    """Mask-aware cross-entropy that smooths ONLY over valid items."""
+
+    logits_fp32 = logits.float().masked_fill(~item_mask, -1e9)
+    log_probs = F.log_softmax(logits_fp32, dim=-1)
+
+    nll = -log_probs.gather(1, labels.unsqueeze(1)).squeeze(1)
+
+    if label_smoothing <= 0.0:
+        return nll.mean()
+
+    valid_f = item_mask.float()
+
+    safe_log_probs = log_probs.masked_fill(~item_mask, 0.0)
+
+    smooth_loss = -(
+        safe_log_probs * valid_f
+    ).sum(dim=-1) / valid_f.sum(dim=-1).clamp(min=1.0)
+
+    return (
+        (1.0 - label_smoothing) * nll
+        + label_smoothing * smooth_loss
+    ).mean()
+
+
 def set_seed(seed: int) -> None:
     random.seed(seed)
     np.random.seed(seed)
@@ -185,12 +215,14 @@ def main() -> None:
 
             with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
                 logits = model(input_ids, attention_mask, item_mask)
-                loss = F.cross_entropy(
-                    logits,
-                    labels,
-                    label_smoothing=args.label_smoothing
-                )
-                scaled_loss = loss / args.grad_accum
+
+            loss = masked_cross_entropy(
+                logits,
+                labels,
+                item_mask,
+                label_smoothing=args.label_smoothing,
+            )
+            scaled_loss = loss / args.grad_accum
 
             scaler.scale(scaled_loss).backward()
             running_loss += loss.item()
