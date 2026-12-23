@@ -1,38 +1,44 @@
-# TLA - Transformer + Liquid + Adaptive Architecture
+# TLA — Transformer–Liquid–Adaptive Architecture
 
-**Research Organisation:** Jaiho Labs
-**Researcher Name:** Arshvir  
-**Blueprint Version:** v2.0 (Text-First Development)  
-**Initial Task:** Textual Odd-One-Out Reasoning  
-**Framework & Hardware:** PyTorch · Google Colab Free T4 GPU (FP16) · Google Drive Persistent Storage
+**TLA** is a compact, permutation-equivariant neural architecture (**25.30M parameters**, under 800 MB training VRAM) built for **textual Odd-One-Out reasoning** under a strict sub-100M parameter budget.
 
-TLA is an experimental compact hybrid neural architecture designed to understand relationships between textual concepts, identify group-level patterns, and detect conceptual outliers—without relying on brute-force parameter scaling (strict ceiling: ≤100M parameters, starting in the 10–30M range).
-
-**Example:**
-* **Items:** `["Python", "Java", "C++", "HTML"]`  
-* **Context (optional):** `"programming languages"`  
-* **Predicted Outlier:** `HTML` *(markup language, whereas the others are general-purpose programming languages)*
+Instead of relying on standard self-attention alone, TLA combines a compact semantic embedder with two custom reasoning modules built from scratch:
+1. **AREM (Adaptive Relational Equilibrium Module):** Computes symmetric pairwise item relations and evaluates **Leave-One-Out (LOO)** group consensus ($G_{-i}$) and coherence ($c_{-i}$) to isolate the item whose removal makes the remaining group cohere.
+2. **CfC Liquid Settling Loop:** Runs weight-tied AREM updates through a **Closed-form Continuous-time (CfC)** liquid cell over $K = 3$ iterative ticks, refining item states before scoring.
 
 ---
 
-## Core Design Principles
+## Key Results
 
-1. **Text-First Scope (v1):** Purely textual and conceptual reasoning (taxonomic, semantic, numerical, logical, and context-dependent). No visual or audio encoders in v1.
-2. **Permutation Equivariance:** Models use position-free group layers and a shared per-item scoring head so shuffling item order produces mathematically identical predictions and variable group sizes (3–8 items) work natively.
-3. **Zero-Leakage Evaluation:** Datasets are split by concept families and rule categories—not random rows—so unseen-concept generalization is tested honestly.
-4. **Surface-Bias Verification:** Every synthetic dataset is audited with a group-relative surface classifier (item length, word count, digit/vowel ratios) to ensure models cannot cheat via formatting artifacts.
-5. **Disconnect-Proof Colab Training:** All training runs use atomic local-save → reload-verify → Google Drive sync → pointer-update checkpointing (`CheckpointManager`).
+### 1. External Human Benchmark — EMNLP 2018 *Spot the Odd Man Out* (Blind Zero-Shot)
+Evaluated strictly **zero-shot** with no category hints on **1,577 real human-authored puzzles** (random chance ≈ 20%):
 
----
+| Checkpoint | Architecture | Params | Common Test | Proper Test | Crowd Test (1,173) | **Overall (1,577)** |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| `cand_a_difflr` | Group Transformer (Baseline) | 26.34M | 42.2% | 38.2% | 49.0% | **45.9%** |
+| `tla_gru_frozen` | AREM + GRU Control (Frozen) | 25.30M | **63.7%** | **45.1%** | 54.0% | **52.8%** |
+| `cand_c_difflr` | Static LOO-AREM | 26.04M | 55.9% | 43.1% | 57.5% | **55.0%** |
+| `tla_cfc_difflr_ls05` | **TLA-CfC** (`starter_v1`, 10k) | **25.30M** | 55.9% | 44.1% | 59.1% | **56.2%** |
+| `tla_cfc_v2_50k` | **TLA-CfC** (`v2_multidomain`, 50k) | **25.30M** | 53.9% | **45.1%** | **62.2%** | **58.5%** *(+12.6)* |
 
-## Architecture Candidates & Research Status
+### 2. Phase 1 Controlled Ablations (`starter_v1` — 10k Train / 1k Familiar / 1k Unseen)
 
-| Candidate | Architecture | Purpose | Status |
-| :--- | :--- | :--- | :--- |
-| **Candidate A** | Pretrained Compact Encoder (`all-MiniLM-L6-v2`) + Group Transformer | Permutation-equivariant attention baseline (26.34M params) | Implemented & Verified |
-| **Candidate B** | Transformer + LNN (`LTC` / `CfC`) | Test dynamic iterative state refinement (benchmarked vs. GRU/MLP) | Planned |
-| **Candidate C** | Transformer + **AREM** (Adaptive Relational Equilibrium Module) | Leave-one-out pairwise relational consensus ($G_{-i}$) and coherence scoring | Planned |
-| **Candidate D** | Complete **TLA Hybrid** (Transformer + AREM + LNN feedback loop) | Full iterative relational equilibrium architecture | Planned |
+| Model | Mode | Trainable / Total | Test Familiar | Test Unseen | Familiar ECE | Unseen ECE |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| Candidate A (Transformer) | Frozen | 3.62M / 26.34M | 68.60% | 60.40% | 0.1048 | 0.1274 |
+| Candidate C (Static AREM) | Frozen | 3.33M / 26.04M | 78.00% | 69.20% | 0.0773 | 0.1339 |
+| Control (TLA-GRU) | Frozen | 2.59M / 25.30M | 83.10% | 70.00% | 0.0934 | 0.1945 |
+| **Candidate D (TLA-CfC)** | Frozen | **2.59M / 25.30M** | **85.20%** | **71.90%** | **0.0616** | 0.1697 |
+| Candidate A (Transformer) | Diff-LR | 26.34M / 26.34M | 82.20% | 71.80% | 0.0750 | 0.1662 |
+| Candidate C (Static AREM) | Diff-LR | 26.04M / 26.04M | 87.80% | 75.60% | 0.0605 | 0.1632 |
+| Candidate D (TLA-CfC) | Diff-LR | 25.30M / 25.30M | 88.40% | 77.20% | 0.0693 | 0.1695 |
+| **Candidate D (TLA-CfC, `ls=0.05`)** | Diff-LR | **25.30M / 25.30M** | **89.10%** | **77.40%** | **0.0258** | **0.1168** |
+
+### 3. Phase 2 Multi-Domain Scaling (`v2_multidomain` — 50k Train) & Robustness
+* **Familiar Test (2,000 puzzles):** `93.75%` Top-1 (`89.1%` WordNet, `98.3%` Numeric, `ECE = 0.0463`)
+* **Unseen Test (2,000 puzzles):** `71.25%` Top-1 (`81.6%` unseen WordNet; dragged down by held-out `mult7` numeric rule at `22.3%`)
+* **Permutation Robustness:** **0.00% flip rate** across all models under repeated random item shuffles
+* **Inference Latency:** **0.48 – 0.73 ms / puzzle** on a single NVIDIA T4 GPU
 
 ---
 
@@ -40,86 +46,71 @@ TLA is an experimental compact hybrid neural architecture designed to understand
 
 ```text
 TLA/
-├── configs/
-│   └── base.yaml                  # Paths, T4 FP16 settings, and split defaults
 ├── notebooks/
-│   └── 00_colab_runner.ipynb      # Lightweight Colab T4 GPU launcher
+│   └── 00_colab_runner.ipynb         # Colab Free T4 + Google Drive workflow
 ├── src/
-│   ├── data/
-│   │   ├── schema.py              # Universal OddOneOutSample contract + validation
-│   │   ├── generate_starter.py    # WordNet + numeric generator, concept splits, bias check
-│   │   └── dataset.py             # Variable-group PyTorch Dataset & Collator
-│   ├── models/
-│   │   └── baseline.py            # Candidate A: Permutation-equivariant Transformer
 │   ├── checkpointing/
-│   │   └── manager.py             # Atomic verified checkpoint manager for Colab + Drive
-│   ├── training/                  # Resumable FP16 training engine (next)
-│   └── evaluation/                # Top-1, Macro F1, MCC, ECE suites (next)
-├── requirements.txt               # Dependencies (PyTorch provided by Colab)
-├── LICENSE
-└── README.md
+│   │   └── manager.py                # Atomic verified save/resume CheckpointManager
+│   ├── data/
+│   │   ├── schema.py                 # OddOneOutSample schema & JSONL I/O
+│   │   ├── dataset.py                # Variable group-size PyTorch Dataset & Collator
+│   │   ├── generate_starter.py       # Phase 0/1 dataset generator (10k WordNet + Numeric)
+│   │   └── generate_v2.py            # Phase 2 multi-domain + context-switching generator (50k)
+│   ├── models/
+│   │   ├── baseline.py               # Candidate A: Permutation-equivariant Group Transformer
+│   │   ├── arem.py                   # Candidate C: Leave-One-Out AREM
+│   │   └── hybrid_tla.py             # Candidate D (TLA-CfC) & Control (TLA-GRU)
+│   ├── training/
+│   │   └── train.py                  # Resumable FP16 trainer (Frozen / Diff-LR / Masked LS)
+│   └── evaluation/
+│       ├── metrics.py                # Top-1, Macro F1, Precision/Recall, MCC, ECE
+│       ├── benchmark_suite.py        # Curated OOD suite, FlipRate check, Interactive CLI
+│       └── eval_emnlp2018.py         # Zero-shot EMNLP 2018 Odd-Man-Out evaluator
+└── requirements.txt
 ```
 
-> **Storage Separation:** Code and configs live in this GitHub repository. Large datasets, logs, and `.pt` checkpoints live in Google Drive under `MyDrive/TLA_Research/` and are excluded via `.gitignore`.
+## Quickstart
+### 1. Install Dependencies
+`pip install -r requirements.txt`
 
----
-
-## Development Workflow
-
-* **Local PC:** Write and edit all `.py` modules and configs, run fast CPU unit tests, and push to GitHub.
-* **Google Colab (T4 GPU):** Mount Google Drive, `git pull`, and execute dataset generation, training, and evaluation scripts.
-
-### Local Setup (Windows PowerShell)
-
-```powershell
-python -m venv venv
-.\venv\Scripts\activate
-pip install -r requirements.txt
-
-# Verify schema
-python src\data\schema.py
-
-# Dry-run starter dataset generator + surface-bias check
-python -m src.data.generate_starter --out-dir data/starter_dryrun --num-train 500 --num-val 100 --num-test-familiar 100 --num-test-unseen 100
+### 2. Generate the 50k Multi-Domain Dataset
+```
+python -m src.data.generate_v2 \
+    --out-dir data/splits/v2_multidomain \
+    --num-train 50000 --num-val 2000 \
+    --num-test-familiar 2000 --num-test-unseen 2000
 ```
 
-### Colab T4 Execution
-
-```python
-%cd /content/TLA
-!git pull
-!pip install -q -r requirements.txt
-
-# Generate 10k starter splits directly to Google Drive
-!python -m src.data.generate_starter \
-    --out-dir /content/drive/MyDrive/TLA_Research/datasets/splits/starter_v1 \
-    --num-train 10000 --num-val 1000 --num-test-familiar 1000 --num-test-unseen 1000
-
-# Verify checkpoint manager & Candidate A on CUDA FP16
-!python -m src.checkpointing.manager --test-dir /content/drive/MyDrive/TLA_Research/checkpoints/_selftest
-!python -m src.models.baseline
+### 3. Train TLA-CfC (Resumable FP16)
+```
+python -m src.training.train \
+    --model tla_cfc \
+    --data-dir data/splits/v2_multidomain \
+    --save-dir checkpoints/tla_cfc_v2_50k \
+    --epochs 6 --batch-size 32 --grad-accum 2 \
+    --backbone-lr 2e-5 --head-lr 2e-4 \
+    --label-smoothing 0.05 --resume
 ```
 
----
+### 4. Evaluate Zero-Shot on EMNLP 2018 Odd-Man-Out
+```
+python -m src.evaluation.eval_emnlp2018 \
+    --checkpoints checkpoints/tla_cfc_v2_50k/best.pt \
+    --show-samples 10
+```
 
-## Phase 0 Verification Log
+### 5. Interactive Testing
+```
+python -m src.evaluation.benchmark_suite \
+    --checkpoints checkpoints/tla_cfc_v2_50k/best.pt \
+    --interactive
+```
 
-* **Starter Dataset (`starter_v1`):** 10,000 train / 1,000 val / 1,000 familiar test / 1,000 unseen-concept test (1,176 seen vs. 293 unseen WordNet categories + held-out numeric rules).
-* **Surface-Bias Sanity Check (Unseen Test):** `16.40%` vs. `22.46%` random chance (**PASS**).
-* **CheckpointManager:** Verified weights, optimizer, `GradScaler`, and RNG state restoration on Colab T4 + Google Drive (**PASS**).
-* **Candidate A Baseline:** `26.34M` params — FP16 forward pass, padding mask, and strict permutation equivariance verified on Tesla T4 (**PASS**).
+### Roadmap
+- [x] Phase 0: Schema, concept-grouped splits, surface-bias audit, atomic CheckpointManager, Candidate A baseline
 
----
+- [x] Phase 1: Full metrics suite (F1, MCC, ECE), Leave-One-Out AREM, TLA-CfC vs. TLA-GRU ablation, masked label smoothing
 
-## Next Milestones
+- [x] Phase 2: 50k multi-domain + context-switching dataset, permutation robustness verification, EMNLP 2018 human benchmark (+12.6 pts over baseline)
 
-1. **Evaluation & Training Engine:** Implement `src/evaluation/metrics.py` (Top-1, Macro F1, ECE) and `src/training/train.py` (FP16 + cosine decay + mid-epoch disconnect/resume test).
-2. **Candidate A Benchmark:** Record baseline scores on familiar vs. unseen-concept splits and integrate EMNLP 2018 *Odd-Man-Out* as a real human anchor.
-3. **AREM & LNN Research:** Implement Leave-One-Out AREM (`Candidate C`), CfC/LTC iterative settling (`Candidate B` & `D`), and controlled GRU/MLP ablations.
-4. **Optimization:** Quantization, pruning, knowledge distillation, and ONNX Runtime export for CPU/GPU inference.
-
----
-
-## License
-
-See [LICENSE](LICENSE) for full details.
+- [ ] Phase 3: Stronger modern backbone upgrade (bge-small-en-v1.5 / granite-embedding-small-english-r2), standalone predict.py CLI, and multi-seed error bars
